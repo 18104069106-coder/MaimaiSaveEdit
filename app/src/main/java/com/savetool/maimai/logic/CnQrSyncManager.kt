@@ -1,5 +1,6 @@
 package com.savetool.maimai.logic
 
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import com.google.gson.Gson
 import com.google.gson.JsonArray
@@ -136,6 +137,29 @@ object CnQrSyncManager {
 
     private val qrClient: OkHttpClient by lazy {
         buildQrClient()
+    }
+
+    fun loadConfig(prefs: SharedPreferences): CnCabinetConfig {
+        return CnCabinetConfig(
+            clientId = prefs.getString("cn_client_id", "") ?: "",
+            regionId = (prefs.getString("cn_region_id", "") ?: "").toIntOrNull() ?: 0,
+            placeId = (prefs.getString("cn_place_id", "") ?: "").toIntOrNull() ?: 0,
+            keychipId = prefs.getString("cn_keychip_id", "") ?: ""
+        )
+    }
+
+    fun saveConfig(prefs: SharedPreferences, clientId: String, regionId: String, placeId: String, keychipId: String) {
+        prefs.edit()
+            .putString("cn_client_id", clientId.trim())
+            .putString("cn_region_id", regionId.trim())
+            .putString("cn_place_id", placeId.trim())
+            .putString("cn_keychip_id", keychipId.trim())
+            .apply()
+    }
+
+    suspend fun pingCnServer(): String = withContext(Dispatchers.IO) {
+        val resp = postGameApi("Ping", 0L, JsonObject())
+        resp.get("result")?.asString ?: resp.toString()
     }
 
     private fun buildQrClient(): OkHttpClient {

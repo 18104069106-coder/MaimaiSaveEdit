@@ -53,7 +53,6 @@ fun Screens(
     onDownload: (String) -> Unit,
     onJsonImported: (com.savetool.maimai.models.SaveData, String, com.google.gson.JsonObject?) -> Unit,
     onUploadRinnet: () -> Unit,
-    rinnetUrl: String,
     workingDirUri: android.net.Uri?,
     onSetWorkingDir: () -> Unit,
     onLog: (String, String) -> Unit,
@@ -62,36 +61,26 @@ fun Screens(
     currentAccountType: com.savetool.maimai.AccountSource,
     onReadNfcClick: () -> Unit,
     scannedAccessCode: String?,
+    onOpenServerSettings: () -> Unit,
     onOpenCnSync: () -> Unit,
-    onOpenRinnet: () -> Unit,
     onOpenDownload: () -> Unit,
+    onPrivateSavePulled: (com.savetool.maimai.models.SaveData) -> Unit,
     onCnMergedUpdated: (com.savetool.maimai.models.SaveData) -> Unit
 ) {
     when (selectedTab) {
         0 -> InfoScreen(saveData, workingDirUri, onSetWorkingDir, onLoadMain, isLocked, isCnSaveDetected, onAccountSelected, currentAccountType, onJsonImported, onLog)
-        1 -> QueryScreen(onJsonImported, workingDirUri, onLog)
-        2 -> RinnetScreen(rinnetUrl, onJsonImported, workingDirUri, onLog)
+        1 -> ServerSettingsScreen(isLocked, scannedAccessCode, onReadNfcClick, onPrivateSavePulled, onOpenCnSync, onLog)
+        2 -> CnSyncScreen(saveData, isLocked, onOpenServerSettings, onLoadMain, onOpenDownload, onPrivateSavePulled, onCnMergedUpdated, onLog)
         3 -> EditScreen(saveData, onLog, isLocked)
         4 -> MergeScreen(saveData, onLoadSecondary, onMergeDivingFish, onOpenCnSync, isLocked)
         5 -> TransferScreen(onTransfer, onQuickInherit, isLocked, onReadNfcClick, scannedAccessCode)
         6 -> LogScreen(logEntries)
         7 -> DownloadScreen(saveData, onDownload, onUploadRinnet)
-        8 -> CnSyncScreen(saveData, isLocked, onOpenRinnet, onLoadMain, onOpenDownload, onCnMergedUpdated, onLog)
     }
 }
 
 @Composable
-fun QueryScreen(onJsonImported: (SaveData, String, com.google.gson.JsonObject?) -> Unit, workingDirUri: android.net.Uri?, onLog: (String, String) -> Unit) {
-    WebViewScreen("https://sdgb.lemonno.xyz/", onJsonImported, workingDirUri, onLog)
-}
-
-@Composable
-fun RinnetScreen(url: String, onJsonImported: (SaveData, String, com.google.gson.JsonObject?) -> Unit, workingDirUri: android.net.Uri?, onLog: (String, String) -> Unit) {
-    WebViewScreen(url, onJsonImported, workingDirUri, onLog)
-}
-
-@Composable
-fun WebViewScreen(url: String, onJsonImported: (SaveData, String, com.google.gson.JsonObject?) -> Unit, workingDirUri: android.net.Uri?, onLog: (String, String) -> Unit) {
+private fun WebViewScreen(url: String, onJsonImported: (SaveData, String, com.google.gson.JsonObject?) -> Unit, workingDirUri: android.net.Uri?, onLog: (String, String) -> Unit) {
     val scope = rememberCoroutineScope()
     val gson = remember { GsonBuilder().serializeNulls().create() }
     val context = LocalContext.current
@@ -1258,7 +1247,7 @@ fun DownloadScreen(saveData: SaveData?, onDownload: (String) -> Unit, onUploadRi
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onUploadRinnet, enabled = saveData != null, modifier = Modifier.fillMaxWidth()) {
-            Text("上传至 RinNET")
+            Text("上传至私服")
         }
     }
 }

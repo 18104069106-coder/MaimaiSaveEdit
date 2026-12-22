@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
 
 enum class AccountSource(val displayName: String) {
     LOCAL("本地导入"),
-    RINNET("RinNET"),
+    RINNET("私服存档"),
     DIVING_FISH("水鱼 (查分器)")
 }
 
@@ -136,7 +136,7 @@ fun MainApp(activity: MainActivity) {
         AccountSource.DIVING_FISH -> divingFishSave
     }
 
-    val tabs = listOf("信息", "查询", "RinNET", "修改", "合并", "转移", "日志", "下载", "国服同步")
+    val tabs = listOf("信息", "服务器设置", "国服同步", "修改", "合并", "转移", "日志", "下载")
     var isCnSaveDetected by remember { mutableStateOf(false) }
     var isQuickInheritMode by remember { mutableStateOf(false) }
     var quickInheritStep by remember { mutableIntStateOf(0) }
@@ -144,7 +144,6 @@ fun MainApp(activity: MainActivity) {
     
     var logEntries by remember { mutableStateOf(listOf<LogEntry>()) }
     var outFileName by remember { mutableStateOf("save_migrated.json") }
-    var rinnetUrl by remember { mutableStateOf("https://portal.naominet.live/dashboard") }
     
     var workingDirUri by remember { mutableStateOf(prefs.getString("working_dir", null)?.let { Uri.parse(it) }) }
 
@@ -329,13 +328,13 @@ fun MainApp(activity: MainActivity) {
                         
                         // Generate upload file
                         val json = gson.toJson(jp)
-                        val token = prefs.getString("rinnet_jwt_token", null)
+                        val privateCfg = com.savetool.maimai.logic.RinnetManager.loadConfig(prefs)
                         
-                        if (token != null) {
+                        if (privateCfg.hasUploadUrl() && (privateCfg.token.isNotBlank() || privateCfg.uploadUrl != com.savetool.maimai.logic.RinnetManager.DEFAULT_UPLOAD_URL)) {
                             scope.launch(Dispatchers.Main) {
                                 try {
                                     android.widget.Toast.makeText(context, "合并完成，正在自动上传至私服...", android.widget.Toast.LENGTH_SHORT).show()
-                                    val success = com.savetool.maimai.logic.RinnetManager.uploadSaveData(token, json)
+                                    val success = com.savetool.maimai.logic.RinnetManager.uploadSaveData(privateCfg, json)
                                     if (success) {
                                         addLog("快速引继", "合并完成且已自动上传至私服 (Data 1.55)")
                                         android.widget.Toast.makeText(context, "自动引继成功！", android.widget.Toast.LENGTH_LONG).show()
@@ -348,8 +347,8 @@ fun MainApp(activity: MainActivity) {
                                 quickInheritStep = 0
                             }
                         } else {
-                            addLog("快速引继", "合并完成，Data版本已设为 1.55 (未登录私服)")
-                            android.widget.Toast.makeText(context, "合并完成，未检测到私服凭证，无法自动上传", android.widget.Toast.LENGTH_LONG).show()
+                            addLog("快速引继", "合并完成，Data版本已设为 1.55 (未配置私服上传凭证)")
+                            android.widget.Toast.makeText(context, "合并完成，请在『服务器设置』填写私服凭证后上传", android.widget.Toast.LENGTH_LONG).show()
                             isQuickInheritMode = false
                             quickInheritStep = 0
                         }
@@ -406,12 +405,9 @@ fun MainApp(activity: MainActivity) {
                     val index = tabs.indexOf(title)
                     Tab(
                         selected = selectedTab == index,
-                        onClick = { 
-                            if (index == 2) rinnetUrl = "https://portal.naominet.live/dashboard"
-                            selectedTab = index 
-                        },
+                        onClick = { selectedTab = index },
                         text = { Text(title) },
-                        enabled = !isLocked || index == 7 || index == 6 || index == 2
+                        enabled = !isLocked || index == 7 || index == 6 || index == 1
                     )
                 }
             }
@@ -453,11 +449,38 @@ fun MainApp(activity: MainActivity) {
                     },
                     onQuickInherit = { code ->
                         transferAccessCode = code
-                        isQuickInheritMode = true
-                        quickInheritStep = 1
-                        rinnetUrl = "https://portal.naominet.live/mai2/setting"
-                        selectedTab = 2
-                        android.widget.Toast.makeText(context, "请在网页中下载私服存档", android.widget.Toast.LENGTH_LONG).show()
+                        val privateCfg = com.savetool.maimai.logic.RinnetManager.loadConfig(prefs)
+                        if (currentSave?.userData != null) {
+                            jpSaveData = currentSave
+                            isQuickInheritMode = true
+                            quickInheritStep = 2
+                            addLog("快速引继", "使用当前私服存档，请选择国服存档")
+                            android.widget.Toast.makeText(context, "请选择国服存档进行转换与合并", android.widget.Toast.LENGTH_LONG).show()
+                            transferFilePickerLauncher.launch("application/json")
+                        } else if (privateCfg.hasPullUrl()) {
+                            scope.launch(Dispatchers.Main) {
+                                try {
+                                    android.widget.Toast.makeText(context, "正在从私服拉取存档...", android.widget.Toast.LENGTH_SHORT).show()
+                                    val pulled = com.savetool.maimai.logic.RinnetManager.pullSaveData(privateCfg)
+                                    rinnetSave = pulled
+                                    currentAccountType = AccountSource.RINNET
+                                    prefs.edit().putString("rinnet_cache", gson.toJson(pulled)).apply()
+                                    jpSaveData = pulled
+                                    isQuickInheritMode = true
+                                    quickInheritStep = 2
+                                    addLog("快速引继", "私服存档拉取成功，请选择国服存档")
+                                    android.widget.Toast.makeText(context, "请选择国服存档进行转换与合并", android.widget.Toast.LENGTH_LONG).show()
+                                    transferFilePickerLauncher.launch("application/json")
+                                } catch (e: Exception) {
+                                    addLog("快速引继", "私服拉取失败: ${e.message}")
+                                    android.widget.Toast.makeText(context, "拉取私服失败: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+                                    selectedTab = 1
+                                }
+                            }
+                        } else {
+                            android.widget.Toast.makeText(context, "请先在『服务器设置』配置私服拉取接口，或先导入本地私服存档", android.widget.Toast.LENGTH_LONG).show()
+                            selectedTab = 1
+                        }
                     },
                     onDownload = { name ->
                         outFileName = name
@@ -477,11 +500,7 @@ fun MainApp(activity: MainActivity) {
                             android.widget.Toast.makeText(context, "请选择国服存档进行转换与合并", android.widget.Toast.LENGTH_LONG).show()
                             transferFilePickerLauncher.launch("application/json")
                         } else {
-                            if (selectedTab == 2) {
-                                rinnetSave = data
-                                currentAccountType = AccountSource.RINNET
-                                prefs.edit().putString("rinnet_cache", gson.toJson(data)).apply()
-                            } else if (fileName == "diving_fish_export.json") {
+                            if (fileName == "diving_fish_export.json") {
                                 divingFishSave = data
                                 isDivingFishAuthorized = true
                                 currentAccountType = AccountSource.DIVING_FISH
@@ -499,19 +518,17 @@ fun MainApp(activity: MainActivity) {
                     },
                     onUploadRinnet = {
                         scope.launch(Dispatchers.Main) {
-                            val token = prefs.getString("rinnet_jwt_token", null)
-                            if (token == null) {
-                                android.widget.Toast.makeText(context, "未获取到私服登录凭证，请先前往'私服'页面登录", android.widget.Toast.LENGTH_LONG).show()
-                                selectedTab = 2 // 跳转到私服页面让用户登录
+                            val privateCfg = com.savetool.maimai.logic.RinnetManager.loadConfig(prefs)
+                            if (!privateCfg.hasUploadUrl() || (privateCfg.token.isBlank() && privateCfg.uploadUrl == com.savetool.maimai.logic.RinnetManager.DEFAULT_UPLOAD_URL)) {
+                                android.widget.Toast.makeText(context, "请先在『服务器设置』填写私服上传地址与鉴权 Token", android.widget.Toast.LENGTH_LONG).show()
+                                selectedTab = 1
                                 return@launch
                             }
 
                             android.widget.Toast.makeText(context, "正在上传至私服，请稍候...", android.widget.Toast.LENGTH_SHORT).show()
                             try {
                                 val json = gson.toJson(currentSave)
-                                val uploadUrl = prefs.getString("private_upload_url", com.savetool.maimai.logic.RinnetManager.DEFAULT_UPLOAD_URL)
-                                    ?: com.savetool.maimai.logic.RinnetManager.DEFAULT_UPLOAD_URL
-                                val success = com.savetool.maimai.logic.RinnetManager.uploadSaveData(token, json, uploadUrl)
+                                val success = com.savetool.maimai.logic.RinnetManager.uploadSaveData(privateCfg, json)
                                 if (success) {
                                     addLog("私服同步", "存档上传成功")
                                     android.widget.Toast.makeText(context, "上传成功！", android.widget.Toast.LENGTH_SHORT).show()
@@ -522,7 +539,6 @@ fun MainApp(activity: MainActivity) {
                             }
                         }
                     },
-                    rinnetUrl = rinnetUrl,
                     workingDirUri = workingDirUri,
                     onSetWorkingDir = { dirPickerLauncher.launch(null) },
                     onLog = { action, detail -> addLog(action, detail) },
@@ -530,12 +546,15 @@ fun MainApp(activity: MainActivity) {
                     currentAccountType = currentAccountType,
                     onReadNfcClick = { isWaitingForNfc = true },
                     scannedAccessCode = scannedAccessCode,
-                    onOpenCnSync = { selectedTab = 8 },
-                    onOpenRinnet = {
-                        rinnetUrl = "https://portal.naominet.live/mai2/setting"
-                        selectedTab = 2
-                    },
+                    onOpenServerSettings = { selectedTab = 1 },
+                    onOpenCnSync = { selectedTab = 2 },
                     onOpenDownload = { selectedTab = 7 },
+                    onPrivateSavePulled = { pulled ->
+                        rinnetSave = pulled
+                        currentAccountType = AccountSource.RINNET
+                        isCnSaveDetected = false
+                        prefs.edit().putString("rinnet_cache", gson.toJson(pulled)).apply()
+                    },
                     onCnMergedUpdated = { updated ->
                         when (currentAccountType) {
                             AccountSource.RINNET -> {

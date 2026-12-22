@@ -8,21 +8,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.google.gson.GsonBuilder
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import com.savetool.maimai.logic.CnCabinetConfig
 import com.savetool.maimai.logic.CnQrSyncManager
 import com.savetool.maimai.logic.RinnetManager
 import com.savetool.maimai.logic.SaveManager
@@ -35,9 +31,10 @@ import kotlinx.coroutines.withContext
 fun CnSyncScreen(
     saveData: SaveData?,
     isLocked: Boolean,
-    onOpenRinnet: () -> Unit,
+    onOpenServerSettings: () -> Unit,
     onLoadLocalMain: () -> Unit,
     onOpenDownload: () -> Unit,
+    onPrivateSavePulled: (SaveData) -> Unit,
     onMergedUpdated: (SaveData) -> Unit,
     onLog: (String, String) -> Unit
 ) {
@@ -46,50 +43,55 @@ fun CnSyncScreen(
     val gson = remember { GsonBuilder().serializeNulls().create() }
     val scope = rememberCoroutineScope()
 
-    var clientId by remember { mutableStateOf(prefs.getString("cn_client_id", "") ?: "") }
-    var regionId by remember { mutableStateOf(prefs.getString("cn_region_id", "") ?: "") }
-    var placeId by remember { mutableStateOf(prefs.getString("cn_place_id", "") ?: "") }
-    var keychipId by remember { mutableStateOf(prefs.getString("cn_keychip_id", "") ?: "") }
-    var uploadUrl by remember {
-        mutableStateOf(prefs.getString("private_upload_url", RinnetManager.DEFAULT_UPLOAD_URL) ?: RinnetManager.DEFAULT_UPLOAD_URL)
-    }
-    var autoUpload by remember { mutableStateOf(prefs.getBoolean("cn_auto_upload", true)) }
-    var showConfig by remember {
-        mutableStateOf(clientId.isBlank() || regionId.isBlank() || placeId.isBlank() || keychipId.isBlank())
-    }
+    val cnCfg = CnQrSyncManager.loadConfig(prefs)
+    val privateCfg = RinnetManager.loadConfig(prefs)
 
     var qrInput by remember { mutableStateOf("") }
     var isSyncing by remember { mutableStateOf(false) }
+    var isPullingPrivate by remember { mutableStateOf(false) }
     var progressText by remember { mutableStateOf("") }
     var resultSummary by remember { mutableStateOf<String?>(null) }
     var resultIsError by remember { mutableStateOf(false) }
 
-    fun persistConfig() {
-        prefs.edit()
-            .putString("cn_client_id", clientId.trim())
-            .putString("cn_region_id", regionId.trim())
-            .putString("cn_place_id", placeId.trim())
-            .putString("cn_keychip_id", keychipId.trim())
-            .putString("private_upload_url", uploadUrl.trim().ifEmpty { RinnetManager.DEFAULT_UPLOAD_URL })
-            .putBoolean("cn_auto_upload", autoUpload)
-            .apply()
+    val canAutoPullPrivate = saveData?.userData != null || privateCfg.hasPullUrl()
+
+    fun pullPrivateOnly() {
+        val cfg = RinnetManager.loadConfig(prefs)
+        if (!cfg.hasPullUrl()) {
+            Toast.makeText(context, "请先在『服务器设置』填写私服拉取接口 URL", Toast.LENGTH_LONG).show()
+            onOpenServerSettings()
+            return
+        }
+        isPullingPrivate = true
+        progressText = "正在从私服拉取最新存档..."
+        scope.launch {
+            try {
+                val pulled = RinnetManager.pullSaveData(cfg)
+                onPrivateSavePulled(pulled)
+                onLog("拉取私服存档", "玩家: ${pulled.userData?.userName}, 成绩: ${pulled.userMusicDetailList.size}, 物品: ${pulled.userItemList.size}")
+                Toast.makeText(context, "私服存档拉取成功！", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                val msg = e.message ?: "拉取失败"
+                onLog("拉取私服失败", msg)
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            } finally {
+                isPullingPrivate = false
+                progressText = ""
+            }
+        }
     }
 
     fun startSync(rawQr: String) {
-        val target = saveData
-        if (target == null || target.userData == null) {
-            Toast.makeText(context, "请先载入私服主存档（在 RinNET 或信息页导入）", Toast.LENGTH_LONG).show()
+        val currentCnCfg = CnQrSyncManager.loadConfig(prefs)
+        val currentPrivateCfg = RinnetManager.loadConfig(prefs)
+
+        if (!currentCnCfg.isValid()) {
+            Toast.makeText(context, "请先在『服务器设置』填完国服机台参数", Toast.LENGTH_LONG).show()
+            onOpenServerSettings()
             return
         }
-        val cfg = CnCabinetConfig(
-            clientId = clientId.trim(),
-            regionId = regionId.trim().toIntOrNull() ?: 0,
-            placeId = placeId.trim().toIntOrNull() ?: 0,
-            keychipId = keychipId.trim()
-        )
-        if (!cfg.isValid()) {
-            showConfig = true
-            Toast.makeText(context, "请先填完国服机台参数（Client / Region / Place / Keychip ID）", Toast.LENGTH_LONG).show()
+        if ((saveData == null || saveData.userData == null) && !currentPrivateCfg.hasPullUrl()) {
+            Toast.makeText(context, "请先配置私服拉取接口或导入本地私服存档", Toast.LENGTH_LONG).show()
             return
         }
         val normalized = CnQrSyncManager.normalizeQr(rawQr)
@@ -98,7 +100,6 @@ fun CnSyncScreen(
             return
         }
 
-        persistConfig()
         isSyncing = true
         resultIsError = false
         resultSummary = null
@@ -106,31 +107,44 @@ fun CnSyncScreen(
 
         scope.launch {
             try {
+                // Step 1: Ensure private server base save is loaded (auto-pull if not loaded)
+                val target: SaveData = if (saveData?.userData != null) {
+                    saveData
+                } else {
+                    progressText = "正在从私服拉取当前存档..."
+                    val pulled = RinnetManager.pullSaveData(currentPrivateCfg)
+                    onPrivateSavePulled(pulled)
+                    pulled
+                }
+
                 // Backup original private save before mutating
                 withContext(Dispatchers.IO) {
                     prefs.edit().putString("rinnet_backup_before_cn_sync", gson.toJson(target)).apply()
                 }
 
-                val pullResult = CnQrSyncManager.pullCnSave(normalized, cfg) { msg ->
+                // Step 2: Pull National Server save via WeChat QR (read-only + verified logout)
+                val pullResult = CnQrSyncManager.pullCnSave(normalized, currentCnCfg) { msg ->
                     scope.launch(Dispatchers.Main) { progressText = msg }
                 }
 
+                // Step 3: Merge into private save
                 progressText = "正在合并国服与私服数据（保留基础信息）..."
                 val summary = withContext(Dispatchers.Default) {
                     SaveManager.mergeWithSummary(target, pullResult.saveData)
                 }
                 onMergedUpdated(target)
 
+                // Step 4: Upload merged save to private server if enabled
                 var uploadStatus = "未启用自动上传（可前往『下载』页导出或手动上传）"
-                if (autoUpload) {
-                    val token = prefs.getString("rinnet_jwt_token", null) ?: ""
-                    val targetUrl = uploadUrl.trim().ifEmpty { RinnetManager.DEFAULT_UPLOAD_URL }
-                    if (token.isBlank() && targetUrl == RinnetManager.DEFAULT_UPLOAD_URL) {
-                        uploadStatus = "合并完成，但未检测到私服登录凭证（请先在『RinNET』页登录再点击上传）"
+                if (currentPrivateCfg.autoUpload) {
+                    if (!currentPrivateCfg.hasUploadUrl()) {
+                        uploadStatus = "合并完成，但未配置私服上传接口（请前往『服务器设置』填写）"
+                    } else if (currentPrivateCfg.token.isBlank() && currentPrivateCfg.uploadUrl == RinnetManager.DEFAULT_UPLOAD_URL) {
+                        uploadStatus = "合并完成，但未填写 RinNET Token（请前往『服务器设置』填写后再上传）"
                     } else {
                         progressText = "正在上传合并后的存档至私服..."
                         val mergedJson = withContext(Dispatchers.Default) { gson.toJson(target) }
-                        RinnetManager.uploadSaveData(token, mergedJson, targetUrl)
+                        RinnetManager.uploadSaveData(currentPrivateCfg, mergedJson)
                         uploadStatus = "已自动上传至私服！"
                     }
                 }
@@ -226,102 +240,67 @@ fun CnSyncScreen(
                 InfoRow("乐曲成绩数", saveData.userMusicDetailList.size.toString())
                 InfoRow("收藏品数", saveData.userItemList.size.toString())
                 InfoRow("角色 / 地图", "${saveData.userCharacterList.size} / ${saveData.userMapList.size}")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "合并时保留你的私服基础信息（昵称/装备/选项），同步成绩、收藏品、角色、地图、KALEIDXSCOPE、搭档亲密度与收藏夹。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { pullPrivateOnly() },
+                        enabled = !isPullingPrivate && !isSyncing && !isLocked && privateCfg.hasPullUrl(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isPullingPrivate) "拉取中..." else "重新拉取私服")
+                    }
+                    OutlinedButton(
+                        onClick = onLoadLocalMain,
+                        enabled = !isSyncing && !isLocked,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("导入本地 JSON")
+                    }
+                }
             } else {
-                Text("尚未载入私服主存档，请先获取私服存档：", color = Color.Red, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (privateCfg.hasPullUrl()) {
+                        "尚未载入私服存档（扫码时将自动从私服拉取，也可手动先拉取或导入本地 JSON）："
+                    } else {
+                        "尚未载入私服主存档，请先在『服务器设置』配置拉取接口，或导入本地 JSON："
+                    },
+                    color = if (privateCfg.hasPullUrl()) MaterialTheme.colorScheme.onSurfaceVariant else Color.Red,
+                    style = MaterialTheme.typography.bodySmall
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(onClick = onOpenRinnet, modifier = Modifier.weight(1f)) { Text("去 RinNET 导出") }
-                    OutlinedButton(onClick = onLoadLocalMain, modifier = Modifier.weight(1f)) { Text("导入本地 JSON") }
+                    Button(
+                        onClick = { pullPrivateOnly() },
+                        enabled = !isPullingPrivate && !isSyncing && !isLocked,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isPullingPrivate) "拉取中..." else "从私服拉取存档")
+                    }
+                    OutlinedButton(
+                        onClick = onLoadLocalMain,
+                        enabled = !isSyncing && !isLocked,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("导入本地 JSON")
+                    }
                 }
             }
         }
 
-        // 2. Cabinet & Private Server Settings (Collapsible)
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("2. 国服机台与私服参数", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    TextButton(onClick = { showConfig = !showConfig }) {
-                        Text(if (showConfig) "收起" else "展开设置")
-                    }
-                }
-
-                if (!showConfig) {
-                    val configured = clientId.isNotBlank() && regionId.isNotBlank() && placeId.isNotBlank() && keychipId.isNotBlank()
-                    Text(
-                        if (configured) "已配置：Client=$clientId, Region=$regionId, Place=$placeId" else "未配置国服机台参数，请展开填写",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (configured) MaterialTheme.colorScheme.onSurfaceVariant else Color.Red
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = clientId,
-                        onValueChange = { clientId = it },
-                        label = { Text("Client ID") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = regionId,
-                            onValueChange = { if (it.all { c -> c.isDigit() }) regionId = it },
-                            label = { Text("Region ID") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = placeId,
-                            onValueChange = { if (it.all { c -> c.isDigit() }) placeId = it },
-                            label = { Text("Place ID") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = keychipId,
-                        onValueChange = { keychipId = it },
-                        label = { Text("Keychip ID (含连字符)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = uploadUrl,
-                        onValueChange = { uploadUrl = it },
-                        label = { Text("私服导入接口 URL (默认 RinNET，可改 AquaDX/Artemis)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("合并完成后自动上传私服", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = autoUpload, onCheckedChange = { autoUpload = it })
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            persistConfig()
-                            showConfig = false
-                            Toast.makeText(context, "参数已保存", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("保存参数")
-                    }
-                }
+        // 2. Server Configuration Summary Card
+        SectionCard("2. 当前服务器配置") {
+            InfoRow(
+                "国服机台",
+                if (cnCfg.isValid()) "${cnCfg.clientId} (R:${cnCfg.regionId}/P:${cnCfg.placeId})" else "未配置"
+            )
+            InfoRow("私服拉取", if (privateCfg.hasPullUrl()) "已配置" else "未配置")
+            InfoRow(
+                "私服上传",
+                if (privateCfg.autoUpload) (if (privateCfg.hasUploadUrl()) "自动上传已开启" else "未配置地址") else "仅本地合并"
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onOpenServerSettings, modifier = Modifier.fillMaxWidth()) {
+                Text("前往『服务器设置』修改参数")
             }
         }
 
@@ -338,14 +317,14 @@ fun CnSyncScreen(
                         }
                         cameraScanLauncher.launch(opts)
                     },
-                    enabled = !isSyncing && !isLocked && saveData?.userData != null,
+                    enabled = !isSyncing && !isLocked && canAutoPullPrivate,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("摄像头扫码")
                 }
                 OutlinedButton(
                     onClick = { imagePickerLauncher.launch("image/*") },
-                    enabled = !isSyncing && !isLocked && saveData?.userData != null,
+                    enabled = !isSyncing && !isLocked && canAutoPullPrivate,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("选二维码截图")
@@ -363,13 +342,13 @@ fun CnSyncScreen(
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = { startSync(qrInput) },
-                enabled = !isSyncing && !isLocked && saveData?.userData != null && qrInput.isNotBlank(),
+                enabled = !isSyncing && !isLocked && canAutoPullPrivate && qrInput.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (isSyncing) "正在同步中..." else "拉取国服 → 合并 → 同步私服")
+                Text(if (isSyncing) "正在同步中..." else "拉取 → 合并 → 同步私服")
             }
 
-            if (isSyncing || progressText.isNotBlank()) {
+            if (isSyncing || isPullingPrivate || progressText.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
