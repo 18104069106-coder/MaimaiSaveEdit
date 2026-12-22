@@ -169,7 +169,7 @@ fun ServerSettingsScreen(
                     statusMessage = null
                     scope.launch {
                         try {
-                            val res = CnQrSyncManager.pingCnServer()
+                            val res = CnQrSyncManager.pingCnServer(clientId)
                             statusIsError = false
                             statusMessage = "国服连通性测试成功：$res"
                             onLog("国服测试", "Ping 成功: $res")

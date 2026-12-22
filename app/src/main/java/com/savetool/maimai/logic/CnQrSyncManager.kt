@@ -157,8 +157,10 @@ object CnQrSyncManager {
             .apply()
     }
 
-    suspend fun pingCnServer(): String = withContext(Dispatchers.IO) {
-        val resp = postGameApi("Ping", 0L, JsonObject())
+    suspend fun pingCnServer(clientId: String = ""): String = withContext(Dispatchers.IO) {
+        val cid = clientId.trim().ifEmpty { "A63E01A0000" }
+        val payload = gson.toJson(mapOf("clientId" to cid))
+        val (resp, _) = callGameApi("Ping", payload, cid, 0L, 0L, null)
         resp.get("result")?.asString ?: resp.toString()
     }
 
