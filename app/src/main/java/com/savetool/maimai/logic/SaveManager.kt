@@ -406,9 +406,33 @@ object SaveManager {
         )
     }
 
+    data class MergeSummary(
+        val musicAdded: Int,
+        val musicUpgraded: Int,
+        val itemsAdded: Int,
+        val charactersAdded: Int,
+        val mapsAdded: Int,
+        val kaleidxAdded: Int,
+        val intimatesAdded: Int,
+        val favoritesAdded: Int
+    )
+
     fun merge(main: SaveData, sub: SaveData) {
+        mergeWithSummary(main, sub)
+    }
+
+    fun mergeWithSummary(main: SaveData, sub: SaveData): MergeSummary {
         requireTargetFormat(main, "主存档")
         requireTargetFormat(sub, "副存档")
+
+        var musicAdded = 0
+        var musicUpgraded = 0
+        var itemsAdded = 0
+        var charactersAdded = 0
+        var mapsAdded = 0
+        var kaleidxAdded = 0
+        var intimatesAdded = 0
+        var favoritesAdded = 0
 
         // 1. UserMusicDetailList (Key: musicId:level)
         val musicMap = main.userMusicDetailList.associateBy { "${it.musicId}:${it.level}" }.toMutableMap()
@@ -416,15 +440,37 @@ object SaveManager {
             val key = "${d.musicId}:${d.level}"
             val cur = musicMap[key]
             if (cur == null) {
-                musicMap[key] = d
+                musicMap[key] = d.copy()
+                musicAdded++
             } else {
-                if (d.achievement > cur.achievement || (d.achievement == cur.achievement && d.deluxscoreMax > cur.deluxscoreMax)) {
-                    musicMap[key] = d // Replace entirely with winning record
+                val subWins = d.achievement > cur.achievement ||
+                    (d.achievement == cur.achievement && d.deluxscoreMax > cur.deluxscoreMax)
+                val mergedDx = maxOf(cur.deluxscoreMax, d.deluxscoreMax)
+                val mergedCombo = maxOf(cur.comboStatus, d.comboStatus)
+                val mergedSync = maxOf(cur.syncStatus, d.syncStatus)
+                val mergedRank = maxOf(cur.scoreRank, d.scoreRank)
+                val anyBetter = subWins ||
+                    mergedDx > cur.deluxscoreMax ||
+                    mergedCombo > cur.comboStatus ||
+                    mergedSync > cur.syncStatus ||
+                    mergedRank > cur.scoreRank
+                if (subWins) {
+                    musicMap[key] = d.copy(
+                        deluxscoreMax = mergedDx,
+                        comboStatus = mergedCombo,
+                        syncStatus = mergedSync,
+                        scoreRank = mergedRank
+                    )
+                } else if (anyBetter) {
+                    cur.deluxscoreMax = mergedDx
+                    cur.comboStatus = mergedCombo
+                    cur.syncStatus = mergedSync
+                    cur.scoreRank = mergedRank
                 }
+                if (anyBetter) musicUpgraded++
             }
         }
-        (main.userMusicDetailList as MutableList).clear()
-        (main.userMusicDetailList as MutableList).addAll(musicMap.values)
+        main.userMusicDetailList = musicMap.values.toMutableList()
 
         // 2. UserItemList (Key: itemKind:itemId)
         val itemMap = main.userItemList.associateBy { "${it.itemKind}:${it.itemId}" }.toMutableMap()
@@ -432,21 +478,45 @@ object SaveManager {
             val key = "${it.itemKind}:${it.itemId}"
             val cur = itemMap[key]
             if (cur == null) {
-                itemMap[key] = it
+                itemMap[key] = it.copy()
+                itemsAdded++
             } else {
                 cur.isValid = cur.isValid || it.isValid
                 cur.stock = maxOf(cur.stock, it.stock)
             }
         }
-        (main.userItemList as MutableList).clear()
-        (main.userItemList as MutableList).addAll(itemMap.values)
+        main.userItemList = itemMap.values.toMutableList()
 
-        // 3. UserKaleidxScopeList (Key: gateId)
+        // 3. UserCharacterList (Key: characterId)
+        val charMap = main.userCharacterList.associateBy { it.characterId }.toMutableMap()
+        for (c in sub.userCharacterList) {
+            val cur = charMap[c.characterId]
+            if (cur == null) {
+                charMap[c.characterId] = c.copy()
+                charactersAdded++
+            } else {
+                if (c.level > cur.level || (c.level == cur.level && c.point > cur.point)) {
+                    cur.level = c.level
+                    cur.point = c.point
+                    cur.awakening = maxOf(cur.awakening, c.awakening)
+                    cur.nextAwake = c.nextAwake
+                    cur.nextAwakePercent = c.nextAwakePercent
+                } else {
+                    cur.awakening = maxOf(cur.awakening, c.awakening)
+                }
+                cur.useCount = maxOf(cur.useCount, c.useCount)
+                cur.favorite = cur.favorite || c.favorite
+            }
+        }
+        main.userCharacterList = charMap.values.toMutableList()
+
+        // 4. UserKaleidxScopeList (Key: gateId)
         val gateMap = main.userKaleidxScopeList.associateBy { it.gateId }.toMutableMap()
         for (g in sub.userKaleidxScopeList) {
             val cur = gateMap[g.gateId]
             if (cur == null) {
-                gateMap[g.gateId] = g
+                gateMap[g.gateId] = g.copy()
+                kaleidxAdded++
             } else {
                 cur.isGateFound = cur.isGateFound || g.isGateFound
                 cur.isKeyFound = cur.isKeyFound || g.isKeyFound
@@ -478,15 +548,15 @@ object SaveManager {
                 }
             }
         }
-        (main.userKaleidxScopeList as MutableList).clear()
-        (main.userKaleidxScopeList as MutableList).addAll(gateMap.values)
+        main.userKaleidxScopeList = gateMap.values.toMutableList()
 
-        // 4. UserMapList (Key: mapId)
+        // 5. UserMapList (Key: mapId)
         val mapMap = main.userMapList.associateBy { it.mapId }.toMutableMap()
         for (m in sub.userMapList) {
             val cur = mapMap[m.mapId]
             if (cur == null) {
-                mapMap[m.mapId] = m
+                mapMap[m.mapId] = m.copy()
+                mapsAdded++
             } else {
                 cur.isClear = cur.isClear || m.isClear
                 cur.isComplete = cur.isComplete || m.isComplete
@@ -495,10 +565,55 @@ object SaveManager {
                 cur.distance = maxOf(cur.distance, m.distance)
             }
         }
-        (main.userMapList as MutableList).clear()
-        (main.userMapList as MutableList).addAll(mapMap.values)
+        main.userMapList = mapMap.values.toMutableList()
 
-        // All other fields in main (userData, userOption, userCharacterList, etc.) remain untouched!
+        // 6. UserIntimateList (Key: partnerId)
+        val intimateMap = main.userIntimateList.associateBy { it.partnerId }.toMutableMap()
+        for (i in sub.userIntimateList) {
+            val cur = intimateMap[i.partnerId]
+            if (cur == null) {
+                intimateMap[i.partnerId] = i.copy()
+                intimatesAdded++
+            } else {
+                cur.intimateLevel = maxOf(cur.intimateLevel, i.intimateLevel)
+                cur.intimateCountRewarded = maxOf(cur.intimateCountRewarded, i.intimateCountRewarded)
+            }
+        }
+        main.userIntimateList = intimateMap.values.toMutableList()
+
+        // 7. UserFavoriteList (Key: itemKind -> union itemIdList)
+        val favMap = main.userFavoriteList.associateBy { it.itemKind }.toMutableMap()
+        for (f in sub.userFavoriteList) {
+            val cur = favMap[f.itemKind]
+            if (cur == null) {
+                val dedup = f.itemIdList.distinct().toMutableList()
+                favMap[f.itemKind] = UserFavorite(itemKind = f.itemKind, itemIdList = dedup, userId = f.userId)
+                favoritesAdded += dedup.size
+            } else {
+                val existing = cur.itemIdList.toMutableSet()
+                val merged = cur.itemIdList.toMutableList()
+                for (id in f.itemIdList) {
+                    if (existing.add(id)) {
+                        merged.add(id)
+                        favoritesAdded++
+                    }
+                }
+                cur.itemIdList = merged
+            }
+        }
+        main.userFavoriteList = favMap.values.toMutableList()
+
+        // All base profile fields in main (userData, userOption, userExtend) remain untouched!
+        return MergeSummary(
+            musicAdded = musicAdded,
+            musicUpgraded = musicUpgraded,
+            itemsAdded = itemsAdded,
+            charactersAdded = charactersAdded,
+            mapsAdded = mapsAdded,
+            kaleidxAdded = kaleidxAdded,
+            intimatesAdded = intimatesAdded,
+            favoritesAdded = favoritesAdded
+        )
     }
 
     private fun parseSlot(element: JsonElement?): List<Int> {

@@ -61,17 +61,22 @@ fun Screens(
     onAccountSelected: (com.savetool.maimai.AccountSource) -> Unit,
     currentAccountType: com.savetool.maimai.AccountSource,
     onReadNfcClick: () -> Unit,
-    scannedAccessCode: String?
+    scannedAccessCode: String?,
+    onOpenCnSync: () -> Unit,
+    onOpenRinnet: () -> Unit,
+    onOpenDownload: () -> Unit,
+    onCnMergedUpdated: (com.savetool.maimai.models.SaveData) -> Unit
 ) {
     when (selectedTab) {
         0 -> InfoScreen(saveData, workingDirUri, onSetWorkingDir, onLoadMain, isLocked, isCnSaveDetected, onAccountSelected, currentAccountType, onJsonImported, onLog)
         1 -> QueryScreen(onJsonImported, workingDirUri, onLog)
         2 -> RinnetScreen(rinnetUrl, onJsonImported, workingDirUri, onLog)
         3 -> EditScreen(saveData, onLog, isLocked)
-        4 -> MergeScreen(saveData, onLoadSecondary, onMergeDivingFish, isLocked)
+        4 -> MergeScreen(saveData, onLoadSecondary, onMergeDivingFish, onOpenCnSync, isLocked)
         5 -> TransferScreen(onTransfer, onQuickInherit, isLocked, onReadNfcClick, scannedAccessCode)
         6 -> LogScreen(logEntries)
         7 -> DownloadScreen(saveData, onDownload, onUploadRinnet)
+        8 -> CnSyncScreen(saveData, isLocked, onOpenRinnet, onLoadMain, onOpenDownload, onCnMergedUpdated, onLog)
     }
 }
 
@@ -1099,7 +1104,13 @@ fun EditScreen(saveData: SaveData?, onLog: (String, String) -> Unit, isLocked: B
 }
 
 @Composable
-fun MergeScreen(saveData: SaveData?, onLoadSecondary: () -> Unit, onMergeDivingFish: () -> Unit, isLocked: Boolean) {
+fun MergeScreen(
+    saveData: SaveData?,
+    onLoadSecondary: () -> Unit,
+    onMergeDivingFish: () -> Unit,
+    onOpenCnSync: () -> Unit,
+    isLocked: Boolean
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1111,18 +1122,28 @@ fun MergeScreen(saveData: SaveData?, onLoadSecondary: () -> Unit, onMergeDivingF
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("合并说明", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(8.dp))
-                Text("• 歌曲成绩：按达成率/DX分整条取优（不相加游玩次数）", style = MaterialTheme.typography.bodyMedium)
-                Text("• 收藏品：合并两边集合并取最大库存", style = MaterialTheme.typography.bodyMedium)
+                Text("• 歌曲成绩：按达成率择优，并保留更高 DX 分与 FC/FS 标记", style = MaterialTheme.typography.bodyMedium)
+                Text("• 收藏品 / 角色 / 搭档亲密度 / 收藏夹：取并集并保留更高进度", style = MaterialTheme.typography.bodyMedium)
                 Text("• KALEIDXSCOPE：标志取或、次数累加、最高成绩取优", style = MaterialTheme.typography.bodyMedium)
                 Text("• 地图：标志取或、锁状态取与、距离取最大值", style = MaterialTheme.typography.bodyMedium)
-                Text("• 主存档信息（用户名/装备/Rating等）保持不变", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
+                Text("• 主存档基础信息（用户名/装备/选项/Rating等）保持不变", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
             }
         }
 
-        Text("提示：主/副存档均需为私服格式。若为国服原始存档，请先在『转移』页进行转换。", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        Text("提示：主/副存档均需为私服格式。若需直接扫国服二维码同步，请使用下方一键同步。", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
         Spacer(Modifier.height(16.dp))
 
-        Button(onClick = onLoadSecondary, enabled = saveData != null && !isLocked, modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = onOpenCnSync,
+            enabled = !isLocked,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("国服微信扫码 → 合并并上传私服")
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        OutlinedButton(onClick = onLoadSecondary, enabled = saveData != null && !isLocked, modifier = Modifier.fillMaxWidth()) {
             Text("选择本地副存档合并")
         }
         

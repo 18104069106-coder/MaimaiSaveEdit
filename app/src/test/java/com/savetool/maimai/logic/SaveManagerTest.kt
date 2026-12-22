@@ -228,4 +228,95 @@ class SaveManagerTest {
         SaveManager.updatePoint(save, 99999)
         assertEquals(99999, save.userData?.point)
     }
+
+    @Test
+    fun testMergeCharactersIntimatesFavoritesAndMaxFlags() {
+        val main = SaveData(
+            userData = UserData(userName = "PrivateMain", playerRating = 14000),
+            userMusicDetailList = mutableListOf(
+                MusicDetail(musicId = 100, level = 3, achievement = 1005000, deluxscoreMax = 1800, comboStatus = 1, syncStatus = 2, scoreRank = 12, playCount = 3)
+            ),
+            userCharacterList = mutableListOf(
+                UserCharacter(characterId = 1, level = 10, point = 500, awakening = 1, useCount = 5)
+            ),
+            userIntimateList = mutableListOf(
+                UserIntimate(partnerId = 17, intimateLevel = 20, intimateCountRewarded = 2)
+            ),
+            userFavoriteList = mutableListOf(
+                UserFavorite(itemKind = 3, itemIdList = mutableListOf(10, 20))
+            )
+        )
+
+        val sub = SaveData(
+            userData = UserData(userName = "CnUser", playerRating = 16000),
+            userMusicDetailList = mutableListOf(
+                MusicDetail(musicId = 100, level = 3, achievement = 995000, deluxscoreMax = 2100, comboStatus = 3, syncStatus = 1, scoreRank = 11, playCount = 8),
+                MusicDetail(musicId = 200, level = 3, achievement = 1008000, deluxscoreMax = 2500, comboStatus = 4, syncStatus = 4, scoreRank = 13, playCount = 2)
+            ),
+            userCharacterList = mutableListOf(
+                UserCharacter(characterId = 1, level = 25, point = 1200, awakening = 2, useCount = 3),
+                UserCharacter(characterId = 2, level = 5, point = 100, awakening = 0, useCount = 1)
+            ),
+            userIntimateList = mutableListOf(
+                UserIntimate(partnerId = 17, intimateLevel = 35, intimateCountRewarded = 4),
+                UserIntimate(partnerId = 18, intimateLevel = 10, intimateCountRewarded = 1)
+            ),
+            userFavoriteList = mutableListOf(
+                UserFavorite(itemKind = 3, itemIdList = mutableListOf(20, 30, 40)),
+                UserFavorite(itemKind = 1, itemIdList = mutableListOf(101))
+            )
+        )
+
+        val summary = SaveManager.mergeWithSummary(main, sub)
+
+        // Base userData preserved
+        assertEquals("PrivateMain", main.userData?.userName)
+        assertEquals(14000, main.userData?.playerRating)
+
+        // Music merged: 100 keeps higher achievement 1005000 but upgrades DX score (2100) & comboStatus (3)
+        assertEquals(1, summary.musicAdded)
+        assertEquals(1, summary.musicUpgraded)
+        val m100 = main.userMusicDetailList.find { it.musicId == 100 && it.level == 3 }!!
+        assertEquals(1005000, m100.achievement)
+        assertEquals(2100, m100.deluxscoreMax)
+        assertEquals(3, m100.comboStatus)
+        assertEquals(2, m100.syncStatus)
+
+        // Characters merged
+        assertEquals(1, summary.charactersAdded)
+        assertEquals(2, main.userCharacterList.size)
+        val c1 = main.userCharacterList.find { it.characterId == 1 }!!
+        assertEquals(25, c1.level)
+        assertEquals(2, c1.awakening)
+        assertEquals(5, c1.useCount)
+
+        // Intimates merged
+        assertEquals(1, summary.intimatesAdded)
+        assertEquals(2, main.userIntimateList.size)
+        assertEquals(35, main.userIntimateList.find { it.partnerId == 17 }!!.intimateLevel)
+
+        // Favorites merged
+        assertEquals(3, summary.favoritesAdded)
+        assertEquals(listOf(10, 20, 30, 40), main.userFavoriteList.find { it.itemKind == 3 }!!.itemIdList)
+        assertEquals(listOf(101), main.userFavoriteList.find { it.itemKind == 1 }!!.itemIdList)
+    }
+
+    @Test
+    fun testCnQrNormalizeAndCodecRoundtrip() {
+        val hex64 = "0123456789ABCDEF".repeat(4)
+        val raw84 = "SGWCMAID261222095000$hex64"
+        assertEquals(raw84, CnQrSyncManager.normalizeQr(raw84))
+
+        val url = "https://wq.sys-allnet.cn/qrcode/req/MAID261222095000$hex64.html"
+        assertEquals(raw84, CnQrSyncManager.normalizeQr(url))
+
+        assertNull(CnQrSyncManager.normalizeQr("not-a-valid-qr"))
+        assertNull(CnQrSyncManager.normalizeQr("SGWCMAID123"))
+
+        val sampleJson = """{"userId":123456,"userName":"舞萌玩家测试","returnCode":1}"""
+        val encrypted = CnQrSyncManager.encodeServletPayload(sampleJson)
+        assertEquals(0, encrypted.size % 16)
+        val decrypted = CnQrSyncManager.decodeServletPayload(encrypted)
+        assertEquals(sampleJson, decrypted)
+    }
 }

@@ -136,7 +136,7 @@ fun MainApp(activity: MainActivity) {
         AccountSource.DIVING_FISH -> divingFishSave
     }
 
-    val tabs = listOf("信息", "查询", "RinNET", "修改", "合并", "转移", "日志", "下载")
+    val tabs = listOf("信息", "查询", "RinNET", "修改", "合并", "转移", "日志", "下载", "国服同步")
     var isCnSaveDetected by remember { mutableStateOf(false) }
     var isQuickInheritMode by remember { mutableStateOf(false) }
     var quickInheritStep by remember { mutableIntStateOf(0) }
@@ -509,7 +509,9 @@ fun MainApp(activity: MainActivity) {
                             android.widget.Toast.makeText(context, "正在上传至私服，请稍候...", android.widget.Toast.LENGTH_SHORT).show()
                             try {
                                 val json = gson.toJson(currentSave)
-                                val success = com.savetool.maimai.logic.RinnetManager.uploadSaveData(token, json)
+                                val uploadUrl = prefs.getString("private_upload_url", com.savetool.maimai.logic.RinnetManager.DEFAULT_UPLOAD_URL)
+                                    ?: com.savetool.maimai.logic.RinnetManager.DEFAULT_UPLOAD_URL
+                                val success = com.savetool.maimai.logic.RinnetManager.uploadSaveData(token, json, uploadUrl)
                                 if (success) {
                                     addLog("私服同步", "存档上传成功")
                                     android.widget.Toast.makeText(context, "上传成功！", android.widget.Toast.LENGTH_SHORT).show()
@@ -527,7 +529,28 @@ fun MainApp(activity: MainActivity) {
                     onAccountSelected = { type -> currentAccountType = type },
                     currentAccountType = currentAccountType,
                     onReadNfcClick = { isWaitingForNfc = true },
-                    scannedAccessCode = scannedAccessCode
+                    scannedAccessCode = scannedAccessCode,
+                    onOpenCnSync = { selectedTab = 8 },
+                    onOpenRinnet = {
+                        rinnetUrl = "https://portal.naominet.live/mai2/setting"
+                        selectedTab = 2
+                    },
+                    onOpenDownload = { selectedTab = 7 },
+                    onCnMergedUpdated = { updated ->
+                        when (currentAccountType) {
+                            AccountSource.RINNET -> {
+                                rinnetSave = updated
+                                prefs.edit().putString("rinnet_cache", gson.toJson(updated)).apply()
+                            }
+                            AccountSource.LOCAL -> {
+                                localSave = updated
+                            }
+                            AccountSource.DIVING_FISH -> {
+                                localSave = updated
+                                currentAccountType = AccountSource.LOCAL
+                            }
+                        }
+                    }
                 )
             }
         }
